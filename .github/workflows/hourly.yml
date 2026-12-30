@@ -1,0 +1,66 @@
+name: Meridian hourly edition
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: edition
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: data/edition.json
+          key: public-series-v1-${{ github.run_id }}
+          restore-keys: public-series-v1-
+      - name: Collect feeds and render all pages
+        run: |
+          mkdir -p data
+          test -f data/edition.json || cp seed.json data/edition.json
+          python -c 'import serve; serve.refresh()'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packet
+          path: data/edition.mw
+          retention-days: 1
+          if-no-files-found: error
+  publish:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packet
+          path: out
+      - name: Replace only the generated edition branch
+        run: |
+          test "$(head -c 4 out/edition.mw)" = MW01
+          test "$(stat -c %s out/edition.mw)" -le 1048576
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ref=refs/heads/edition
+          remote=$(git ls-remote --heads origin "$ref")
+          previous=$(echo "$remote" | cut -f1)
+          blob=$(git hash-object -w out/edition.mw)
+          tree=$(printf '100644 blob %s\tedition.mw\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" -m "Edition $(date -u +%FT%RZ)")
+          git push --force-with-lease="$ref:$previous" origin "$commit:$ref"

@@ -1,0 +1,4 @@
+Pillow>=10
+PyYAML>=6
+qrcode>=8
+pyserial>=3.5
